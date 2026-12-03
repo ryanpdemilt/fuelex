@@ -420,7 +420,7 @@ async def fetch_bbox(embeddings, transform, bbox, year=0):
 
 
 async def aef_zarr_retrieval_single_sample(sample_id,geometry,src_crs, dst_file,mode='full',dst_crs='EPSG:5070',dst_scale=30,year=2025):
-    
+    print(f'Retriveing Sample {sample_id}')
     crs = src_crs
     minx,miny,maxx,maxy = geometry.bounds
 
@@ -446,9 +446,11 @@ async def aef_zarr_retrieval_single_sample(sample_id,geometry,src_crs, dst_file,
 
     mosaic = await fetch_bbox(embeddings, transform, bbox)
 
+    print('Sample retrieved from server')
+
     da = xr.DataArray(
         mosaic,
-        dims=['x','y','bands']
+        dims=['bands','y','x']
     )
 
     da = da.rio.write_crs(crs)
@@ -458,12 +460,13 @@ async def aef_zarr_retrieval_single_sample(sample_id,geometry,src_crs, dst_file,
 
     reproj_da = da.rio.reproject(dst_crs,resolution=dst_scale,resampling=Resampling.bilinear)
 
-    reproj_da.rio.to_raster(dst_file / f'AEF_{year}_{sample_id}.tif')
+    reproj_da.rio.to_raster(dst_file / f'AEF_{year}_Scene{sample_id}.tif')
+    print(f'Sample Stored Succesfully!')
 
-
-def get_aef_source_coop_zarr(dst_dir,grid,src_crs,dst_crs='EPSG:5070',dst_scale=30,year=[2025],n_jobs=1):
+def get_aef_source_coop_zarr(dst_dir,grid,dst_crs='EPSG:5070',dst_scale=30,year=[2025],n_jobs=1):
     data_puller = ThreadPoolExecutor(max_workers=n_jobs)
 
+    src_crs = grid.crs
     
     for year in year:
         f = partial(
@@ -475,14 +478,15 @@ def get_aef_source_coop_zarr(dst_dir,grid,src_crs,dst_crs='EPSG:5070',dst_scale=
             year=year
         )
         year_futures = []
-        for i in len(grid):
+        for i in range(len(grid)):
             sample = grid.iloc[i]
             sample_id = sample.sample_id
             geometry = sample.geometry
 
-            year_futures.append(
-                data_puller.submit(f,sample_id,geometry)
-            )
+            asyncio.run(f(sample_id,geometry))
+            # year_futures.append(
+            #     data_puller.submit(f,sample_id,geometry)
+            # )
         results = [future.result() for future in year_futures]
 
 

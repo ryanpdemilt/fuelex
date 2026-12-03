@@ -36,17 +36,19 @@ def get_tessera_embeddings(dst_dir,grid,dst_crs='EPSG:5070',dst_scale=30,year=[2
         )
         year_futures = []
 
-        for i in len(grid):
+        for i in range(len(grid)):
             sample = grid.iloc[i]
             sample_id = sample.sample_id
             geometry = sample.geometry
-
-            year_futures.append(
-                data_puller.submit(f,sample_id,geometry)
-            )
-        results = [future.result() for future in year_futures]
+            f(sample_id,geometry)
+        #     year_futures.append(
+        #         data_puller.submit(f,sample_id,geometry)
+        #     )
+        # results = [future.result() for future in year_futures]
 
 def get_single_tessera_embed(sample_id,geometry,dst_file,src_crs,dst_crs='EPSG:5070',dst_scale=30,year=2025,mode='region',buffer=None):
+
+    print(f'Retriveing Sample {sample_id}')
 
     crs = src_crs
     minx,miny,maxx,maxy = geometry.bounds
@@ -55,7 +57,8 @@ def get_single_tessera_embed(sample_id,geometry,dst_file,src_crs,dst_crs='EPSG:5
 
     t_wgs84 = Transformer.from_crs(
         crs_from=crs,
-        crs_to='WGS84'
+        crs_to='WGS84',
+        always_xy=True
     )
 
     minx_wgs, miny_wgs = t_wgs84.transform(minx,miny)
@@ -64,9 +67,11 @@ def get_single_tessera_embed(sample_id,geometry,dst_file,src_crs,dst_crs='EPSG:5
     bbox = (minx_wgs,miny_wgs,maxx_wgs,maxy_wgs)
     mosaic, transform, crs = gt.read_region(bbox,year=year)
 
+    print('Sample retrieved from server')
+
     da = xr.DataArray(
-        mosaic,
-        dims=['x','y','bands']
+        np.transpose(mosaic,axes=(2,1,0)),
+        dims=['bands','y','x']
     )
 
     da = da.rio.write_crs(crs)
@@ -76,4 +81,6 @@ def get_single_tessera_embed(sample_id,geometry,dst_file,src_crs,dst_crs='EPSG:5
 
     reproj_da = da.rio.reproject(dst_crs,resolution=dst_scale,resampling=Resampling.bilinear)
 
-    reproj_da.rio.to_raster(dst_file / f'TESSERA_{year}_{sample_id}.tif')
+    reproj_da.rio.to_raster(dst_file / f'TESSERA_{year}_Scene{sample_id}.tif')
+
+    print(f'Sample Stored Succesfully!')

@@ -64,6 +64,9 @@ def _cmd_retrieve(args: argparse.Namespace)->None:
     if args.groups is None:
         args.groups = list(geodf['group'].unique())
 
+    if args.splits:
+        geodf = geodf[geodf.split.isin(args.splits)]
+
     for group in args.groups:
         group_geo = geodf[geodf['group'] == group]
         work_dir = Path(args.work_dir) / group.replace(' ','_')
@@ -202,6 +205,7 @@ def _build_parser(mode: str):
     retrieve.add_argument('--dataset',type=str,default='FBFM40')
     retrieve.add_argument('--geometry',type=str,nargs='+')
     retrieve.add_argument('--groups',type=str,nargs='+')
+    retrieve.add_argument('--splits',type=str,nargs='+',default=None)
     retrieve.add_argument('--cache-dir',type=str,default=None)
     retrieve.add_argument('--work-dir',type=str,default=None)
     retrieve.add_argument('--dst-scale',type=int,default=30)
