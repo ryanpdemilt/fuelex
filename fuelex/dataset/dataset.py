@@ -36,7 +36,8 @@ class LandfireDataset(Dataset):
             transform=None,
             ignore_index=-1,
             dropped_labels=[91,92,93,98,99],
-            source='source.coop'
+            dequantize=True,
+            input_config= None | dict
         ):
         super().__init__()
 
@@ -53,11 +54,12 @@ class LandfireDataset(Dataset):
         self.transform = transform
         self.ignore_index = ignore_index
         self.dropped_labels = dropped_labels
-        self.source=source
+        self.dequantize = dequantize
+        self.input_config = input_config
 
-        self.geometry_path = Path(geometry_root) / f'{dataset_name}_{split}_{group_name}_sampling_{img_size}px_{ims_per_group}im.geojson'
+        self.geometry_path = Path(geometry_root) / f'{dataset_name}_{group_name}_sampling_{img_size}px.geojson'
         self.geometries = gpd.read_file(self.geometry_path)
-        self.geometries = self.geometries[self.geometries['group'].isin(self.groups)]
+        self.geometries = self.geometries[(self.geometries['group'].isin(self.groups)) &(self.geometries.split == split)]
 
         self.valid_labels = [label for label in self.FM40_LABELS if not any(label == ignored for ignored in self.dropped_labels)]
         self.label_map = dict(zip(self.valid_labels,np.arange(len(self.valid_labels))))
@@ -68,8 +70,6 @@ class LandfireDataset(Dataset):
         self.classes = [str(label) for label in self.valid_labels]
         self.n_classes = len(self.valid_labels)
         self.num_classes = len(self.valid_labels)
-
-        
 
     def encode_label(self,x):
         return self.label_map[x]
@@ -83,7 +83,7 @@ class LandfireDataset(Dataset):
 
         aef_fname = self.data_root / group /f'AEF_{self.year}_Scene{sample['sample_id']}.tif'
         aef_arr = rio.open(aef_fname).read()
-        if self.source == 'source.coop':
+        if self.dequantize:
             aef_arr = dequantize(aef_arr)
 
 
@@ -94,16 +94,28 @@ class LandfireDataset(Dataset):
         label_arr[np.isin(label_arr,np.array(self.dropped_labels))] = self.ignore_index
         label_arr = self.label_encode(label_arr)
         
-        aef_tensor = torch.from_numpy(aef_arr.astype(np.float64)).float()
+        
         label_tensor = torch.from_numpy(label_arr.astype(np.int64)).long()
 
         if self.transform:
             aef_tensor = self.transform(aef_tensor)
 
+        inputs = {}
+        input_names = self.input_config.keys()
+        for name in input_names:
+            input_fname = self.data_root / group /f'AEF_{self.year}_Scene{sample['sample_id']}.tif'
+            input_arr = rio.open(input_fname).read()
+            if self.dequantize:
+                input_arr = dequantize(input_arr)
+
+            if self.input_config[name] != input_arr.shape[0]:
+                input_arr = input_arr[0:self.input_config[name],...]
+            input_tensor = torch.from_numpy(input_arr.astype(np.float64)).float()
+            inputs[name] = input_tensor
+
+
         output = {
-            'input':{
-                'aef': aef_tensor
-            },
+            'inputs':inputs,
             'target':label_tensor
         }
         return output

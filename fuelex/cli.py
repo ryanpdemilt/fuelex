@@ -15,7 +15,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from rich import print
 
-from .retrieval import AEFManager,get_aef_gee
+from .retrieval import AEFManager,get_aef_gee,get_tessera_embeddings,get_olmo_source_coop,get_aef_source_coop_zarr
 from .utils import sample_from_landfire_geometry,sample_landfire_ims
 from .engine import run_train,run_inference,run_inference_source_coop
 
@@ -45,6 +45,7 @@ def _cmd_sample(args: argparse.Namespace)->None:
             args.samples_per_group,
             args.img_size,
             args.outfile,
+            args.groups,
             args.dst_crs,
             args.splits,
             args.split_sizes,
@@ -70,16 +71,26 @@ def _cmd_retrieve(args: argparse.Namespace)->None:
 
         if args.dataset == 'aef':
             if args.source == 'source.coop':
-                aef_manager = AEFManager(
-                    work_dir,
-                    Path(args.cache_dir),
-                    args.cache_size,
-                    dst_crs=args.dst_crs,
-                    dst_scale=args.dst_scale,
-                    year = args.year
-                )
-            
-                aef_manager.get_aef_samples(group_geo,n_jobs=args.n_jobs,cleanup=args.clean)
+                if args.zarr:
+                    get_aef_source_coop_zarr(
+                        dst_dir=work_dir,
+                        grid=group_geo,
+                        dst_crs=args.dst_crs,
+                        dst_scale=args.dst_scale,
+                        year=args.year,
+                        n_jobs=args.n_jobs
+                    )
+                else:
+                    aef_manager = AEFManager(
+                        work_dir,
+                        Path(args.cache_dir),
+                        args.cache_size,
+                        dst_crs=args.dst_crs,
+                        dst_scale=args.dst_scale,
+                        year = args.year
+                    )
+                
+                    aef_manager.get_aef_samples(group_geo,n_jobs=args.n_jobs,cleanup=args.clean)
             elif args.source == 'ee':
                 get_aef_gee(
                     work_dir=work_dir,
@@ -91,6 +102,25 @@ def _cmd_retrieve(args: argparse.Namespace)->None:
                     band_groups=args.band_groups,
                     n_jobs=args.n_jobs
                 )
+
+        elif args.dataset == 'olmo':
+            get_olmo_source_coop(
+                dst_dir=work_dir,
+                grid=group_geo,
+                dst_crs=args.dst_crs,
+                dst_scale=args.dst_scale,
+                year=args.year,
+                n_jobs=args.n_jobs
+            )
+        elif args.dataset == 'tessera':
+            get_tessera_embeddings(
+                dst_dir=work_dir,
+                grid=group_geo,
+                dst_crs=args.dst_crs,
+                dst_scale=args.dst_scale,
+                year=args.year,
+                n_jobs=args.n_jobs
+            )
         elif args.dataset == 'fbfm40':
             sample_landfire_ims(
                 work_dir,
@@ -156,12 +186,13 @@ def _build_parser(mode: str):
     sample.add_argument('--img_size',type=int,default=256)
     sample.add_argument('--seed',type=int,default=2000)
     sample.add_argument('--outfile',type=str)
-    sample.add_argument('--samples_per_group',type=int,default=1000)
+    sample.add_argument('--samples_per_group',type=int,default=None)
     sample.add_argument('--dataset',type=str,default='landfire')
     sample.add_argument('--expname',type=str,default='fuelex')
     sample.add_argument('--splits',type=str,nargs='+')
     sample.add_argument('--split-sizes',type=float,nargs='+')
     sample.add_argument('--dst_crs',type=str,default=None)
+    sample.add_argument('--groups',nargs='+',default=None)
 
     _add_override_arg(sample)
     sample.set_defaults(func=_cmd_sample)
@@ -175,9 +206,10 @@ def _build_parser(mode: str):
     retrieve.add_argument('--work-dir',type=str,default=None)
     retrieve.add_argument('--dst-scale',type=int,default=30)
     retrieve.add_argument('--dst-crs',type=str,default='EPSG:5070')
-    retrieve.add_argument('--year',type=int,default=2025)
+    retrieve.add_argument('--year',type=int,nargs='+',default=2025)
     retrieve.add_argument('--cache-size',type=int,default=10,help='Number of concurrent tiles to store and run image cutting jobs on.')
-    retrieve.add_argument('--source',type=str,default='gee')
+    retrieve.add_argument('--source',type=str,default='source.coop')
+    retrieve.add_argument('--zarr',action='store_true')
     retrieve.add_argument('--ee-project',type=str,default=None)
     retrieve.add_argument('--band-groups',type=int,default=8)
     retrieve.add_argument('--spatial-blocks',type=int,default=1)

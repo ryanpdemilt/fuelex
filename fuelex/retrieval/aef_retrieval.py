@@ -1,5 +1,14 @@
 import os
 import shutil
+import asyncio
+
+from affine import Affine
+from obstore.store import S3Store
+from zarr.storage import ObjectStore
+from zarr.api.asynchronous import open_group
+
+import rioxarray
+import xarray as xr
 
 import asyncio
 import subprocess
@@ -378,3 +387,104 @@ class AEFManager:
         edge_list = [(node,edge) for node in nodes for edge in edges[node]]
 
         return edge_list
+
+
+def latlon_to_rowcol(lat, lon, transform):
+    """Convert lat/lon to row/col using the inverse transform."""
+    inv = ~transform
+    col, row = inv * (lon, lat)
+    return int(row), int(col)
+
+
+def bbox_to_slices(bbox, transform):
+    """Convert a bounding box to row/col slices."""
+    minx, miny, maxx, maxy = bbox
+    inv = ~transform
+    col1, row1 = inv * (minx, maxy)
+    col2, row2 = inv * (maxx, miny)
+    row_start, row_stop = int(min(row1, row2)), int(max(row1, row2)) + 1
+    col_start, col_stop = int(min(col1, col2)), int(max(col1, col2)) + 1
+    return slice(row_start, row_stop), slice(col_start, col_stop)
+
+
+async def fetch_point(embeddings, transform, lat, lon, year=0):
+    """Fetch AEF embedding for a single lat/lon point. Returns shape (64,)."""
+    row, col = latlon_to_rowcol(lat, lon, transform)
+    return await embeddings.getitem((year, slice(None), row, col))
+
+
+async def fetch_bbox(embeddings, transform, bbox, year=0):
+    """Fetch AEF embeddings for a bounding box. Returns shape (64, rows, cols)."""
+    row_slice, col_slice = bbox_to_slices(bbox, transform)
+    return await embeddings.getitem((year, slice(None), row_slice, col_slice))
+
+
+async def aef_zarr_retrieval_single_sample(sample_id,geometry,src_crs, dst_file,mode='full',dst_crs='EPSG:5070',dst_scale=30,year=2025):
+    
+    crs = src_crs
+    minx,miny,maxx,maxy = geometry.bounds
+
+    store = S3Store(
+        "us-west-2.opendata.source.coop",
+        prefix="tge-labs/aef-mosaic/",
+        region="us-west-2",
+        skip_signature=True,
+    )
+    zarr_store = ObjectStore(store, read_only=True)
+    root = await open_group(store=zarr_store, mode="r")
+    embeddings = await root.get("embeddings")
+    transform = Affine(*root.metadata.attributes["spatial:transform"])
+
+    t_web_mercator = Transformer.from_crs(
+        crs_from=crs,
+        crs_to='EPSG:4326',
+        always_xy=True
+    )
+
+    left,bottom,right,top = t_web_mercator.transform_bounds(minx,miny,maxx,maxy)
+    bbox = [left,bottom,right,top]
+
+    mosaic = await fetch_bbox(embeddings, transform, bbox)
+
+    da = xr.DataArray(
+        mosaic,
+        dims=['x','y','bands']
+    )
+
+    da = da.rio.write_crs(crs)
+    da = da.rio.set_spatial_dims(x_dim='x',y_dim='y')
+
+    da = da.rio.write_transform(transform)
+
+    reproj_da = da.rio.reproject(dst_crs,resolution=dst_scale,resampling=Resampling.bilinear)
+
+    reproj_da.rio.to_raster(dst_file / f'AEF_{year}_{sample_id}.tif')
+
+
+def get_aef_source_coop_zarr(dst_dir,grid,src_crs,dst_crs='EPSG:5070',dst_scale=30,year=[2025],n_jobs=1):
+    data_puller = ThreadPoolExecutor(max_workers=n_jobs)
+
+    
+    for year in year:
+        f = partial(
+            aef_zarr_retrieval_single_sample,
+            src_crs=src_crs,
+            dst_file=dst_dir,
+            dst_crs=dst_crs,
+            dst_scale=dst_scale,
+            year=year
+        )
+        year_futures = []
+        for i in len(grid):
+            sample = grid.iloc[i]
+            sample_id = sample.sample_id
+            geometry = sample.geometry
+
+            year_futures.append(
+                data_puller.submit(f,sample_id,geometry)
+            )
+        results = [future.result() for future in year_futures]
+
+
+
+

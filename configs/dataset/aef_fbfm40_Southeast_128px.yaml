@@ -1,6 +1,6 @@
 _target_: fuelex.dataset.LandfireDataset
 
-data_root: /home/rpdemilt/SIG/fuels/fuelex/data/fuelex_dataset
+data_root: /home/rpdemilt/SIG/fuels/fuelex/data/fuelex_dataset/
 geometry_root: /home/rpdemilt/SIG/fuels/fuelex/data/
 img_size: 128
 group_name: superzone
@@ -11,4 +11,5 @@ dataset_name: fuelex
 year: 2025
 label_dataset: fbfm40
 ignore_index: -1
+source: source.coop
 dropped_labels: [91,92,93,98,99]
